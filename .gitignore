@@ -1,0 +1,10 @@
+/vendor
+/node_modules
+/.vscode
+/.idea
+/.env
+/cache
+/uploads
+*.log
+.DS_Store
+Thumbs.db

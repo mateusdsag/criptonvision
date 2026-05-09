@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pt" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CryptoVision — Favoritos</title>
+  <link rel="stylesheet" href="../assets/css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-placeholder"></div>
+  <div class="main-content">
+    <div id="topbar-placeholder"></div>
+    <main class="page">
+      <div class="section-header" style="margin-bottom:20px">
+        <h1 class="section-title">⭐ Favoritos</h1>
+      </div>
+      <div class="card">
+        <div id="fav-content" style="overflow-x:auto">
+          <table class="crypto-table">
+            <thead><tr><th>Moeda</th><th>Preço</th><th>24h %</th><th>Market Cap</th><th>Adicionado</th><th>Acção</th></tr></thead>
+            <tbody id="fav-tbody">
+              ${Array(5).fill(0).map(() => `<tr>${Array(6).fill(0).map(() => `<td><div class="skeleton" style="height:16px;border-radius:4px"></div></td>`).join('')}</tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<div id="toast-container"></div>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/utils.js"></script>
+<script src="../assets/js/layout.js"></script>
+<script>
+async function init() {
+  Layout.injectLayout('favorites', 'Favoritos');
+  await Auth.init();
+  if (!Auth.isLoggedIn()) { window.location.href = 'login.html'; return; }
+  loadFavorites();
+}
+
+async function loadFavorites() {
+  const favRes = await ApiClient.favorites.list();
+  if (!favRes.ok) { Toast.error('Erro ao carregar favoritos.'); return; }
+
+  const favs = favRes.data.data || [];
+  if (!favs.length) {
+    document.getElementById('fav-tbody').innerHTML = `<tr><td colspan="6"><div class="empty-state"><div class="empty-icon">⭐</div><h3>Sem favoritos</h3><p>Adicione moedas aos favoritos no Dashboard ou Mercados.</p></div></td></tr>`;
+    return;
+  }
+
+  // Fetch live prices for favorites
+  const ids = favs.map(f => f.crypto_id).join(',');
+  const mktRes = await ApiClient.crypto.markets(1, 250);
+  const priceMap = {};
+  if (mktRes.ok) (mktRes.data.data || []).forEach(c => priceMap[c.id] = c);
+
+  document.getElementById('fav-tbody').innerHTML = favs.map(f => {
+    const c = priceMap[f.crypto_id] || {};
+    return `
+      <tr onclick="navigateTo('coin.html?id=${f.crypto_id}')">
+        <td><div class="coin-info">
+          ${c.image ? `<img src="${c.image}" width="28" height="28" style="border-radius:50%">` : ''}
+          <div><div class="coin-name">${c.name || f.crypto_id}</div><div class="coin-symbol">${c.symbol || ''}</div></div>
+        </div></td>
+        <td style="font-weight:600;font-family:'JetBrains Mono',monospace">${Fmt.price(c.current_price)}</td>
+        <td>${changeHtml(c.price_change_percentage_24h)}</td>
+        <td>${Fmt.currency(c.market_cap)}</td>
+        <td style="font-size:12px;color:var(--text-muted)">${Fmt.date(f.created_at)}</td>
+        <td><button class="btn btn-danger btn-sm" onclick="event.stopPropagation();removeFav('${f.crypto_id}',this)">🗑 Remover</button></td>
+      </tr>`;
+  }).join('');
+}
+
+async function removeFav(id, btn) {
+  const res = await ApiClient.favorites.remove(id);
+  if (res.ok) { btn.closest('tr').remove(); Toast.success('Removido dos favoritos.'); }
+  else Toast.error('Erro ao remover.');
+}
+
+init();
+</script>
+</body>
+</html>

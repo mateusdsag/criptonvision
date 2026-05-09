@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="pt" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CryptoVision — Mercados</title>
+  <link rel="stylesheet" href="../assets/css/main.css">
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-placeholder"></div>
+  <div class="main-content">
+    <div id="topbar-placeholder"></div>
+    <main class="page">
+      <div class="section-header" style="margin-bottom:20px">
+        <h1 class="section-title">Mercados</h1>
+        <div style="display:flex;gap:8px;align-items:center">
+          <select class="form-input" id="currency-sel" style="width:auto;padding:8px 12px">
+            <option value="usd">USD</option>
+            <option value="eur">EUR</option>
+          </select>
+          <button class="btn btn-outline btn-sm" id="export-btn">⬇ CSV</button>
+        </div>
+      </div>
+
+      <!-- Search & Filters -->
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;align-items:center">
+        <div style="position:relative;flex:1;min-width:200px">
+          <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--text-muted)">🔍</span>
+          <input type="text" id="local-search" class="form-input" placeholder="Filtrar moedas..." style="padding-left:36px">
+        </div>
+        <div class="filter-bar" style="margin:0">
+          <div class="filter-chip active" data-f="all">Todos</div>
+          <div class="filter-chip" data-f="gainers">↑ Altas</div>
+          <div class="filter-chip" data-f="losers">↓ Baixas</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="overflow-x:auto">
+          <table class="crypto-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Moeda</th>
+                <th data-sort="current_price">Preço ↕</th>
+                <th data-sort="price_change_percentage_24h">24h % ↕</th>
+                <th class="hide-mobile" data-sort="market_cap">Mkt Cap ↕</th>
+                <th class="hide-mobile" data-sort="total_volume">Volume ↕</th>
+                <th class="hide-mobile" data-sort="price_change_percentage_7d_in_currency">7D %</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="markets-tbody">
+              ${Array(15).fill(0).map(() => `<tr>${Array(8).fill(0).map(() => `<td><div class="skeleton" style="height:16px;border-radius:4px"></div></td>`).join('')}</tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <div class="pagination" id="pagination" style="margin-top:16px"></div>
+      </div>
+    </main>
+  </div>
+</div>
+<div id="toast-container"></div>
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/utils.js"></script>
+<script src="../assets/js/layout.js"></script>
+<script>
+let allCoins = [], filtered = [], favorites = new Set();
+let sortKey = 'market_cap', sortAsc = false, page = 1;
+const PP = 25;
+
+async function init() {
+  Layout.injectLayout('markets', 'Mercados');
+  await Auth.init();
+  if (!Auth.isLoggedIn()) { window.location.href = 'login.html'; return; }
+
+  await loadFavs();
+  await loadData();
+
+  document.getElementById('local-search').addEventListener('input', debounce(applyFilters, 250));
+  document.querySelectorAll('.filter-chip[data-f]').forEach(c => {
+    c.addEventListener('click', () => {
+      document.querySelectorAll('.filter-chip[data-f]').forEach(x => x.classList.remove('active'));
+      c.classList.add('active');
+      applyFilters();
+    });
+  });
+  document.querySelectorAll('th[data-sort]').forEach(th => {
+    th.addEventListener('click', () => {
+      if (sortKey === th.dataset.sort) sortAsc = !sortAsc;
+      else { sortKey = th.dataset.sort; sortAsc = false; }
+      applyFilters();
+    });
+  });
+  document.getElementById('currency-sel').addEventListener('change', loadData);
+  document.getElementById('export-btn').addEventListener('click', exportCsv);
+}
+
+async function loadFavs() {
+  const r = await ApiClient.favorites.list();
+  if (r.ok) favorites = new Set(r.data.data?.map(f => f.crypto_id));
+}
+
+async function loadData() {
+  const cur = document.getElementById('currency-sel').value;
+  const res = await ApiClient.crypto.markets(1, 250, cur);
+  if (!res.ok) { Toast.error('Erro ao carregar dados.'); return; }
+  allCoins = res.data.data || [];
+  applyFilters();
+}
+
+function applyFilters() {
+  const q   = document.getElementById('local-search').value.toLowerCase();
+  const flt = document.querySelector('.filter-chip.active[data-f]')?.dataset.f || 'all';
+
+  filtered = allCoins
+    .filter(c => !q || c.name.toLowerCase().includes(q) || c.symbol.toLowerCase().includes(q))
+    .filter(c => flt === 'all' || (flt === 'gainers' && c.price_change_percentage_24h > 0) || (flt === 'losers' && c.price_change_percentage_24h < 0));
+
+  filtered.sort((a, b) => {
+    const av = a[sortKey] ?? 0, bv = b[sortKey] ?? 0;
+    return sortAsc ? av - bv : bv - av;
+  });
+
+  page = 1;
+  render();
+}
+
+function render() {
+  const slice = filtered.slice((page - 1) * PP, page * PP);
+  const tbody = document.getElementById('markets-tbody');
+
+  if (!slice.length) {
+    tbody.innerHTML = `<tr><td colspan="8"><div class="empty-state"><div class="empty-icon">📭</div><h3>Nenhuma moeda encontrada</h3></div></td></tr>`;
+    document.getElementById('pagination').innerHTML = '';
+    return;
+  }
+
+  tbody.innerHTML = slice.map(c => {
+    const isFav = favorites.has(c.id);
+    return `
+      <tr onclick="navigateTo('coin.html?id=${c.id}')">
+        <td style="color:var(--text-muted)">${c.market_cap_rank}</td>
+        <td><div class="coin-info">
+          <img src="${c.image}" width="28" height="28" style="border-radius:50%" onerror="this.src='../assets/images/placeholder.png'">
+          <div><div class="coin-name">${c.name}</div><div class="coin-symbol">${c.symbol}</div></div>
+        </div></td>
+        <td style="font-weight:600;font-family:'JetBrains Mono',monospace">${Fmt.price(c.current_price)}</td>
+        <td>${changeHtml(c.price_change_percentage_24h)}</td>
+        <td class="hide-mobile">${Fmt.currency(c.market_cap)}</td>
+        <td class="hide-mobile">${Fmt.currency(c.total_volume)}</td>
+        <td class="hide-mobile">${changeHtml(c.price_change_percentage_7d_in_currency)}</td>
+        <td><button class="btn btn-icon ${isFav ? 'btn-primary' : 'btn-outline'}" onclick="event.stopPropagation();toggleFav('${c.id}',this)">${isFav ? '⭐' : '☆'}</button></td>
+      </tr>`;
+  }).join('');
+
+  // Pagination
+  const total = Math.ceil(filtered.length / PP);
+  let pHtml = `<button class="page-btn" onclick="go(${page-1})" ${page===1?'disabled':''}>‹</button>`;
+  for (let i = 1; i <= total; i++) {
+    if (i === 1 || i === total || Math.abs(i - page) <= 2)
+      pHtml += `<button class="page-btn ${i===page?'active':''}" onclick="go(${i})">${i}</button>`;
+    else if (Math.abs(i - page) === 3) pHtml += `<span style="padding:0 4px;color:var(--text-muted)">…</span>`;
+  }
+  pHtml += `<button class="page-btn" onclick="go(${page+1})" ${page===total?'disabled':''}>›</button>`;
+  document.getElementById('pagination').innerHTML = pHtml;
+}
+
+function go(p) { const t = Math.ceil(filtered.length/PP); if (p<1||p>t) return; page=p; render(); scrollTo({top:0}); }
+
+async function toggleFav(id, btn) {
+  const isFav = favorites.has(id);
+  if (isFav) {
+    await ApiClient.favorites.remove(id);
+    favorites.delete(id); btn.textContent='☆'; btn.className='btn btn-icon btn-outline';
+    Toast.success('Removido.');
+  } else {
+    const r = await ApiClient.favorites.add(id);
+    if (r.ok) { favorites.add(id); btn.textContent='⭐'; btn.className='btn btn-icon btn-primary'; Toast.success('Adicionado!'); }
+    else Toast.error(r.data.message);
+  }
+}
+
+function exportCsv() {
+  const rows = [['#','Nome','Símbolo','Preço','24h%','Mkt Cap','Volume']];
+  filtered.forEach(c => rows.push([c.market_cap_rank,c.name,c.symbol,c.current_price,(c.price_change_percentage_24h||0).toFixed(2),c.market_cap,c.total_volume]));
+  const csv = rows.map(r=>r.join(',')).join('\n');
+  const a = document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download='markets.csv'; a.click();
+  Toast.success('CSV exportado!');
+}
+
+init();
+</script>
+</body>
+</html>

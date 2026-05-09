@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="pt" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CryptoVision — Moeda</title>
+  <link rel="stylesheet" href="../assets/css/main.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="app-layout">
+  <div id="sidebar-placeholder"></div>
+  <div class="main-content">
+    <div id="topbar-placeholder"></div>
+    <main class="page" id="coin-page">
+
+      <!-- Header skeleton -->
+      <div id="coin-header" style="margin-bottom:24px">
+        <div class="skeleton" style="height:40px;width:300px;margin-bottom:12px;border-radius:8px"></div>
+        <div class="skeleton" style="height:20px;width:200px;border-radius:6px"></div>
+      </div>
+
+      <!-- Stats row -->
+      <div class="grid grid-4" id="coin-stats" style="margin-bottom:24px">
+        ${Array(4).fill('<div class="stat-card"><div class="skeleton" style="height:14px;width:60%;margin-bottom:8px;border-radius:4px"></div><div class="skeleton" style="height:28px;width:80%;border-radius:4px"></div></div>').join('')}
+      </div>
+
+      <!-- Chart -->
+      <div class="card" style="margin-bottom:24px">
+        <div class="section-header">
+          <h2 class="section-title" style="font-size:16px">Histórico de Preço</h2>
+          <div style="display:flex;gap:6px">
+            <button class="filter-chip active" data-days="1">1D</button>
+            <button class="filter-chip" data-days="7">7D</button>
+            <button class="filter-chip" data-days="30">30D</button>
+            <button class="filter-chip" data-days="90">3M</button>
+            <button class="filter-chip" data-days="365">1A</button>
+          </div>
+        </div>
+        <div class="chart-container">
+          <canvas id="price-chart"></canvas>
+        </div>
+      </div>
+
+      <!-- Alerts & Info -->
+      <div class="grid grid-2">
+        <div class="card" id="coin-info-card">
+          <h3 style="font-size:16px;font-weight:700;margin-bottom:16px">ℹ️ Informações</h3>
+          <div id="coin-info-content"><div class="skeleton" style="height:200px;border-radius:8px"></div></div>
+        </div>
+        <div class="card">
+          <h3 style="font-size:16px;font-weight:700;margin-bottom:16px">🔔 Criar Alerta</h3>
+          <form id="alert-form" style="display:flex;flex-direction:column;gap:12px">
+            <div class="form-group">
+              <label class="form-label">Tipo de alerta</label>
+              <select class="form-input" id="alert-type">
+                <option value="above">📈 Acima de (alta)</option>
+                <option value="below">📉 Abaixo de (queda)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label class="form-label">Preço alvo (USD)</label>
+              <input type="number" class="form-input" id="alert-value" placeholder="Ex: 50000" step="any" min="0" required>
+            </div>
+            <button type="submit" class="btn btn-primary">Criar Alerta</button>
+          </form>
+        </div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<div id="toast-container"></div>
+
+<script src="../assets/js/api.js"></script>
+<script src="../assets/js/utils.js"></script>
+<script src="../assets/js/layout.js"></script>
+<script>
+const coinId = new URLSearchParams(location.search).get('id');
+let priceChart = null;
+let currentDays = 1;
+let coinData = null;
+
+async function init() {
+  Layout.injectLayout('markets', 'Moeda');
+  await Auth.init();
+
+  if (!Auth.isLoggedIn()) { window.location.href = 'login.html'; return; }
+  if (!coinId) { window.location.href = '../index.html'; return; }
+
+  loadCoin();
+  loadChart(currentDays);
+
+  document.querySelectorAll('.filter-chip[data-days]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.filter-chip[data-days]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentDays = parseInt(btn.dataset.days);
+      loadChart(currentDays);
+    });
+  });
+
+  document.getElementById('alert-form').addEventListener('submit', createAlert);
+}
+
+async function loadCoin() {
+  const res = await ApiClient.crypto.coin(coinId);
+  if (!res.ok) { Toast.error('Moeda não encontrada.'); return; }
+
+  coinData = res.data.data;
+  const md  = coinData.market_data;
+
+  // Header
+  document.getElementById('coin-header').innerHTML = `
+    <div style="display:flex;align-items:center;gap:14px">
+      <img src="${coinData.image?.large}" width="52" height="52" style="border-radius:50%">
+      <div>
+        <h1 style="font-size:28px;font-weight:800">${coinData.name}
+          <span style="font-size:16px;color:var(--text-muted);font-weight:500">${coinData.symbol?.toUpperCase()}</span>
+        </h1>
+        <div style="display:flex;gap:8px;align-items:center;margin-top:4px">
+          <span class="badge badge-gold">#${coinData.market_cap_rank}</span>
+          <span style="font-size:28px;font-weight:700;font-family:'JetBrains Mono',monospace">
+            ${Fmt.price(md?.current_price?.usd)}
+          </span>
+          <span class="${md?.price_change_percentage_24h >= 0 ? 'change-positive' : 'change-negative'}" style="font-size:16px;font-weight:600">
+            ${Fmt.pct(md?.price_change_percentage_24h)}
+          </span>
+        </div>
+      </div>
+      <button class="btn btn-outline btn-sm" id="fav-btn" onclick="toggleFav()" style="margin-left:auto">⭐ Favorito</button>
+    </div>
+  `;
+
+  // Stats
+  document.getElementById('coin-stats').innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">Market Cap</div>
+      <div class="stat-value">${Fmt.currency(md?.market_cap?.usd)}</div>
+      <div class="stat-sub">${changeHtml(md?.market_cap_change_percentage_24h)} 24h</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Volume 24h</div>
+      <div class="stat-value">${Fmt.currency(md?.total_volume?.usd)}</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Máximo 24h / Mínimo 24h</div>
+      <div class="stat-value" style="font-size:16px">
+        <span class="change-positive">${Fmt.price(md?.high_24h?.usd)}</span>
+        <span style="color:var(--text-muted)"> / </span>
+        <span class="change-negative">${Fmt.price(md?.low_24h?.usd)}</span>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Fornecimento circulante</div>
+      <div class="stat-value">${Fmt.currency(md?.circulating_supply, '', 0)}</div>
+      <div class="stat-sub">Max: ${md?.max_supply ? Fmt.currency(md.max_supply, '', 0) : '∞'}</div>
+    </div>
+  `;
+
+  // Info
+  document.getElementById('coin-info-content').innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <span style="color:var(--text-secondary)">ATH</span>
+        <span style="font-weight:600">${Fmt.price(md?.ath?.usd)} <small class="change-negative">${Fmt.pct(md?.ath_change_percentage?.usd)}</small></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <span style="color:var(--text-secondary)">ATL</span>
+        <span style="font-weight:600">${Fmt.price(md?.atl?.usd)} <small class="change-positive">${Fmt.pct(md?.atl_change_percentage?.usd)}</small></span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <span style="color:var(--text-secondary)">7 dias</span>
+        <span>${changeHtml(md?.price_change_percentage_7d)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)">
+        <span style="color:var(--text-secondary)">30 dias</span>
+        <span>${changeHtml(md?.price_change_percentage_30d)}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:10px 0">
+        <span style="color:var(--text-secondary)">1 ano</span>
+        <span>${changeHtml(md?.price_change_percentage_1y)}</span>
+      </div>
+    </div>
+  `;
+
+  // Check if favorite
+  const favRes = await ApiClient.favorites.list();
+  if (favRes.ok) {
+    const isFav = favRes.data.data?.some(f => f.crypto_id === coinId);
+    const btn = document.getElementById('fav-btn');
+    if (btn) { btn.textContent = isFav ? '⭐ Favorito' : '☆ Adicionar'; }
+  }
+}
+
+async function loadChart(days) {
+  const res = await ApiClient.crypto.history(coinId, days);
+  if (!res.ok) return;
+
+  const prices = res.data.data?.prices || [];
+  const labels = prices.map(([ts]) =>
+    days <= 1
+      ? new Date(ts).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })
+      : Fmt.date(ts)
+  );
+  const values = prices.map(([, p]) => p);
+
+  const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+  const ctx = document.getElementById('price-chart').getContext('2d');
+  if (priceChart) priceChart.destroy();
+
+  const isPositive = values.length > 1 && values[values.length - 1] >= values[0];
+  const lineColor  = isPositive ? 'rgb(16,185,129)' : 'rgb(239,68,68)';
+  const fillColor  = isPositive ? 'rgba(16,185,129,0.08)' : 'rgba(239,68,68,0.08)';
+
+  priceChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        borderColor: lineColor,
+        backgroundColor: fillColor,
+        borderWidth: 2,
+        fill: true,
+        tension: 0.4,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { intersect: false, mode: 'index' },
+      plugins: { legend: { display: false } },
+      scales: {
+        x: {
+          grid: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' },
+          ticks: { color: isDark ? '#8b93b0' : '#475569', maxTicksLimit: 8, font: { size: 11 } },
+        },
+        y: {
+          grid: { color: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)' },
+          ticks: {
+            color: isDark ? '#8b93b0' : '#475569',
+            callback: (v) => Fmt.price(v),
+            font: { size: 11 },
+          },
+        },
+      },
+    },
+  });
+}
+
+async function toggleFav() {
+  const favRes = await ApiClient.favorites.list();
+  const isFav  = favRes.ok && favRes.data.data?.some(f => f.crypto_id === coinId);
+  const btn    = document.getElementById('fav-btn');
+
+  if (isFav) {
+    await ApiClient.favorites.remove(coinId);
+    Toast.success('Removido dos favoritos.');
+    btn.textContent = '☆ Adicionar';
+  } else {
+    const res = await ApiClient.favorites.add(coinId);
+    if (res.ok) { Toast.success('Adicionado aos favoritos!'); btn.textContent = '⭐ Favorito'; }
+    else Toast.error(res.data.message);
+  }
+}
+
+async function createAlert(e) {
+  e.preventDefault();
+  const tipo  = document.getElementById('alert-type').value;
+  const valor = parseFloat(document.getElementById('alert-value').value);
+
+  if (!valor || valor <= 0) { Toast.error('Valor inválido.'); return; }
+
+  const res = await ApiClient.alerts.create({ crypto_id: coinId, tipo, valor });
+  if (res.ok) { Toast.success('Alerta criado com sucesso!'); document.getElementById('alert-value').value = ''; }
+  else Toast.error(res.data.message || 'Erro ao criar alerta.');
+}
+
+init();
+</script>
+</body>
+</html>
